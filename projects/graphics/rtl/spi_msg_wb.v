@@ -10,8 +10,10 @@
 `default_nettype none
 
 module spi_msg_wb #(
-	parameter [7:0] CMD_BYTE = 8'h10
-)(
+	parameter [7:0] CMD_BYTE = 8'h10,
+	parameter integer FIFO_DEPTH = 512,
+	parameter integer ALMOST_FULL_THRESH = 480 // Leaves 32 bytes headroom for an in-flight packet
+) (
 	// Wishbone interface
 	input  wire [31:0] wb_wdata,
 	output reg  [31:0] wb_rdata,
@@ -32,6 +34,9 @@ module spi_msg_wb #(
 
 	output wire  [7:0] pw_rdata,
 	output wire        pw_rstb,
+
+	output wire        fifo_almost_full,
+	output wire        gfx_idle,
 
 	// Clock / Reset
 	input  wire clk,
@@ -58,11 +63,13 @@ module spi_msg_wb #(
 	wire  [7:0] scf_rdata;
 	wire        scf_ren;
 	wire        scf_empty;
+	
+	reg   [9:0] fifo_cnt;
 
 	// SPI
 	reg         spi_active;
 	reg         spi_cmd_pending;
-
+	reg         spi_busy;
 
 	// Bus interface
 	// -------------
@@ -116,7 +123,7 @@ module spi_msg_wb #(
 
 	// Instance
 	fifo_sync_ram #(
-		.DEPTH(512),
+		.DEPTH(FIFO_DEPTH),
 		.WIDTH(8)
 	) fifo_I (
 		.wr_data  (scf_wdata),
@@ -129,9 +136,25 @@ module spi_msg_wb #(
 		.rst      (rst)
 	);
 
-
 	// SPI pass-through
 	// ----------------
+	
+	// FIFO count
+	always @(posedge clk)
+		if (rst)
+			fifo_cnt <= 10'd0;
+		else
+			fifo_cnt <= fifo_cnt + scf_wen - scf_ren;
+
+	assign fifo_almost_full = (fifo_cnt >= ALMOST_FULL_THRESH);
+	assign gfx_idle         = scf_empty & ~spi_busy;
+
+    // SPI busy
+	always @(posedge clk)
+		if (rst)
+			spi_busy <= 1'b0;
+		else
+			spi_busy <= (spi_busy & ~(bus_we_csr & wb_wdata[4])) | (bus_we_csr & wb_wdata[1]);
 
 	// SPI Command tracking
 	always @(posedge clk)

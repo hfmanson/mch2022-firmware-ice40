@@ -11,5 +11,6 @@
 #include <stdint.h>
 
 bool     msg_pending(void);
+void     msg_set_busy(bool busy);
 uint32_t msg_get_request(void);
 void     msg_put_response(uint32_t v);

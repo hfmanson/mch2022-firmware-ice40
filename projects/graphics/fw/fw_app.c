@@ -27,10 +27,16 @@
 // Test routines
 // ---------------------------------------------------------------------------
 
-#define SOC_RESP_OK		0x00000000
-#define SOC_RESP_ERR_FAIL	0xffbadbad
-#define SOC_RESP_ERR_INVAL	0xdeaddead
-#define SOC_RESP_ERR(n)		(0xff000000 | (n))
+#define GR_CMD_LCD_INIT		0x00
+#define GR_CMD_LCD_SETPIXEL	0x01
+#define GR_CMD_LCD_BLIT		0x02
+#define GR_CMD_LCD_MOVE_TO	0x03
+#define GR_CMD_LCD_DRAW_TO	0x04
+
+#define GR_RESP_OK		    0x00000000
+#define GR_RESP_ERR_FAIL	0xffbadbad
+#define GR_RESP_ERR_INVAL	0xdeaddead
+#define GR_RESP_ERR(n)		(0xff000000 | (n))
 
 
 static uint32_t
@@ -41,7 +47,7 @@ h_cmd_lcd_init_test(uint32_t param)
 	/* Check LCD is assigned to FPGA */
 	gpio_set_dir(MISC_GPIO_LCD_MODE, false);
 	if (!gpio_get_val(MISC_GPIO_LCD_MODE))
-		return SOC_RESP_ERR(1);
+		return GR_RESP_ERR(1);
 
 	/* Force LCD to reset */
 	lcd_keep_reset();
@@ -50,25 +56,99 @@ h_cmd_lcd_init_test(uint32_t param)
 	f = measure_framerate();
 
 	if (f != 0)
-		return SOC_RESP_ERR(4);
+		return GR_RESP_ERR(4);
 
 	/* Run init sequence */
 	lcd_init();
 
 	/* Fill LCD with pattern */
-	lcd_fill(LCD_PATTERN_BARS);
+	lcd_fill(param);
 
 	/* Check reported frame rate is within bound */
 	f = measure_framerate();
 
 	if (f == 0)
-		return SOC_RESP_ERR(5);
+		return GR_RESP_ERR(5);
 	else if (f < 65)
-		return SOC_RESP_ERR(6);
+		return GR_RESP_ERR(6);
 	else if (f > 85)
-		return SOC_RESP_ERR(7);
+		return GR_RESP_ERR(7);
 
-	return SOC_RESP_OK;
+	return GR_RESP_OK;
+}
+
+static uint32_t
+h_cmd_lcd_set_pixel(uint32_t param)
+{
+	int y = param >> 16;
+	int x = param & 0xFFFF;
+	lcd_setpixel(x, y, 0xFFFF);
+	return GR_RESP_OK;	
+}
+
+static uint32_t
+h_cmd_lcd_blit(uint32_t param)
+{
+	wait_vsync();
+	lcd_blit_from_psram(0);
+	return GR_RESP_OK;	
+}
+
+static uint32_t
+h_cmd_lcd_move_to(uint32_t param)
+{
+	int y = param >> 16;
+	int x = param & 0xFFFF;
+	move_to(y, x);
+	return GR_RESP_OK;	
+}
+
+static uint32_t
+h_cmd_lcd_draw_to(uint32_t param)
+{
+	int y = param >> 16;
+	int x = param & 0xFFFF;
+	draw_to(y, x);
+	return GR_RESP_OK;	
+}
+
+typedef uint32_t (*msg_handler_t)(uint32_t param);
+
+const static struct {
+	uint8_t cmd;
+	msg_handler_t fn;
+} handlers[] = {
+	{ GR_CMD_LCD_INIT,			h_cmd_lcd_init_test },
+	{ GR_CMD_LCD_SETPIXEL,		h_cmd_lcd_set_pixel },
+	{ GR_CMD_LCD_BLIT,			h_cmd_lcd_blit },
+	{ GR_CMD_LCD_MOVE_TO,		h_cmd_lcd_move_to },
+	{ GR_CMD_LCD_DRAW_TO,		h_cmd_lcd_draw_to },
+	{ 0, NULL }	/* guard */
+};
+
+static void
+handle_message(void)
+{
+	/* Get message */
+	uint32_t msg = msg_get_request();
+	if (!(msg & 0x80000000))
+	{
+		msg_set_busy(true);   // Prevent gfx_idle from pulsing 1 while draining FIFO
+		uint8_t  cmd = msg >> 24;
+		uint32_t param = msg & 0xffffff;
+
+		/* Find handler */
+		for (int i=0; handlers[i].fn; i++)
+		{
+			if (handlers[i].cmd == cmd)
+			{
+				handlers[i].fn(param);
+				msg_set_busy(false);  // Now both FIFO is empty AND blit/draw is 100% done!
+				return;
+			}
+		}
+		msg_set_busy(false);  // Now both FIFO is empty AND blit/draw is 100% done!
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -100,6 +180,8 @@ void main()
 	
 	/* Main loop */
 	while (1) {
+		/* Poll for message */
+		handle_message();     // Reads FIFO, draws or runs wait_vsync() + lcd_blit_from_psram(0)
 		if (plasma) {
 			// 1. Wacht op het begin van de verticale terugslag (V-Sync)
 			wait_vsync();
@@ -155,6 +237,8 @@ void main()
 			for (int i = 30; i < 200/2; i++)
 				fb32[i + 480] = 0xf800f800;
 			psram_set_pixel(30, 60, 0xFFFF);
+			move_to(0, 0);
+			draw_to(239, 319);
 			//plot_line(40, 60, 100, 150);
 			break;
 		case '1':
@@ -182,12 +266,14 @@ void main()
 			break;
 		case '4':
 			printf("poly single step\n");
+			wait_vsync();
 			before = cycles_now();
+			lcd_blit_from_psram(0);
+			after = cycles_now();
+			printf("cycles elapsed for blit: %d\n", after - before);
 			draw_polygon(sides, 100, angle += inc, 0xF800);
 			after = cycles_now();
-			printf("cycles elapsed: %d\n", after - before);
-			wait_vsync();
-			lcd_blit_from_psram(0);
+			printf("cycles elapsed total : %d\n", after - before);
 			break;
 		case '5':
 			poly = !poly;

@@ -45,3 +45,21 @@ void draw_line(int x0, int y0, int x1, int y1, uint16_t color)
 
     while (line_regs->csr & (1 << 31));
 }
+
+void move_to(int x, int y)
+{
+    while (line_regs->csr & (1 << 31));
+
+    line_regs->p0    = ((uint32_t)(uint16_t)y << 16) | (uint16_t)x;
+}
+
+void draw_to(int x, int y)
+{
+    while (line_regs->csr & (1 << 31));
+
+    line_regs->p1    = ((uint32_t)(uint16_t)y << 16) | (uint16_t)x;
+    line_regs->color = 0xFFFF;
+    line_regs->csr   = 1;
+
+    //while (line_regs->csr & (1 << 31));
+}

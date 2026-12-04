@@ -145,6 +145,9 @@ module top (
 	wire [ 7:0] wb_lcd_data,  bl_lcd_data;
 	wire        wb_lcd_rs,    bl_lcd_rs;
 	wire        wb_lcd_valid, bl_lcd_valid;
+	wire        gfx_fifo_afull;
+	wire        gfx_idle;
+	
 	assign mi_addr       = blit_active ? bl_mi_addr   : mt_mi_addr;
 	assign mi_len        = blit_active ? bl_mi_len    : mt_mi_len;
 	assign mi_rw         = blit_active ? bl_mi_rw     : mt_mi_rw;
@@ -381,6 +384,8 @@ module top (
 	// ------------
 
 	spi_msg_wb spi_msg_I (
+		.fifo_almost_full (gfx_fifo_afull),
+		.gfx_idle      (gfx_idle),
 		.wb_wdata      (wb_wdata),
 		.wb_rdata      (wb_rdata[6]),
 		.wb_addr       (wb_addr[1:0]),
@@ -447,7 +452,9 @@ module top (
 	);
 
 	// Protocol wrapper
-	spi_dev_proto proto_I (
+	spi_dev_proto #(
+		.NO_RESP(1) // Saves a 512x8 BRAM since no responses are needed!
+	) proto_I (
 		.usr_mosi_data (usr_mosi_data),
 		.usr_mosi_stb  (usr_mosi_stb),
 		.usr_miso_data (usr_miso_data),
@@ -463,6 +470,7 @@ module top (
 		.pw_gnt        (pw_gnt),
 		.pw_rdata      (pw_rdata),
 		.pw_rstb       (pw_rstb),
+		.pw_irq        ({2'b00, gfx_idle, gfx_fifo_afull}),
 		.clk           (clk_1x),
 		.rst           (rst)
 	);
