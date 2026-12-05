@@ -25,41 +25,63 @@ void psram_set_pixel(int x, int y, uint16_t color)
     fb32[word_idx] = word;
 }
 
-struct wb_line_accel {
-    uint32_t csr;   // Bit 31: busy (read), Write 1: start line
-    uint32_t p0;    // (y0 << 16) | (x0 & 0xFFFF)
-    uint32_t p1;    // (y1 << 16) | (x1 & 0xFFFF)
-    uint32_t color; // 16-bit RGB565 color
+struct wb_gfx_accel {
+    uint32_t src_addr; // 0x3FFEC: PSRAM word address for sprites
+    uint32_t csr;      // 0x3FFF0: Bit 31=busy, Write 1=line, 2=rect, 3=sprite
+    uint32_t p0;       // 0x3FFF4: (y0 << 16) | (x0 & 0xFFFF)
+    uint32_t p1;       // 0x3FFF8: (y1 << 16) | (x1 & 0xFFFF)
+    uint32_t color;    // 0x3FFFC: 16-bit RGB565 color
 } __attribute__((packed, aligned(4)));
 
-static volatile struct wb_line_accel * const line_regs = (void *)(PSRAM_BASE + 0x3FFF0);
+static volatile struct wb_gfx_accel * const gfx_regs = (void *)(PSRAM_BASE + 0x3FFEC);
+static uint16_t fg_color = 0xFFFF;
 
 void draw_line(int x0, int y0, int x1, int y1, uint16_t color)
 {
-    while (line_regs->csr & (1 << 31));
-
-    line_regs->p0    = ((uint32_t)(uint16_t)y0 << 16) | (uint16_t)x0;
-    line_regs->p1    = ((uint32_t)(uint16_t)y1 << 16) | (uint16_t)x1;
-    line_regs->color = color;
-    line_regs->csr   = 1;
-
-    while (line_regs->csr & (1 << 31));
+    while (gfx_regs->csr & (1 << 31));
+    gfx_regs->p0    = ((uint32_t)(uint16_t)y0 << 16) | (uint16_t)x0;
+    gfx_regs->p1    = ((uint32_t)(uint16_t)y1 << 16) | (uint16_t)x1;
+    gfx_regs->color = color;
+    gfx_regs->csr   = 1;
+    while (gfx_regs->csr & (1 << 31));
 }
 
 void move_to(int x, int y)
 {
-    while (line_regs->csr & (1 << 31));
-
-    line_regs->p0    = ((uint32_t)(uint16_t)y << 16) | (uint16_t)x;
+    while (gfx_regs->csr & (1 << 31));
+    gfx_regs->p0    = ((uint32_t)(uint16_t)y << 16) | (uint16_t)x;
 }
 
 void draw_to(int x, int y)
 {
-    while (line_regs->csr & (1 << 31));
+    while (gfx_regs->csr & (1 << 31));
+    gfx_regs->p1    = ((uint32_t)(uint16_t)y << 16) | (uint16_t)x;
+    gfx_regs->color = fg_color;
+    gfx_regs->csr   = 1;
+    while (gfx_regs->csr & (1 << 31));
+}
 
-    line_regs->p1    = ((uint32_t)(uint16_t)y << 16) | (uint16_t)x;
-    line_regs->color = 0xFFFF;
-    line_regs->csr   = 1;
+void fill_rect(int x, int y, int w, int h, uint16_t color)
+{
+    if (w <= 0 || h <= 0) return;
+    while (gfx_regs->csr & (1 << 31));
+    gfx_regs->p0    = ((uint32_t)(uint16_t)y << 16) | (uint16_t)x;
+    gfx_regs->p1    = ((uint32_t)(uint16_t)(y + h - 1) << 16) | (uint16_t)(x + w - 1);
+    gfx_regs->color = color;
+    gfx_regs->csr   = 2;
+    while (gfx_regs->csr & (1 << 31));
+}
 
-    //while (line_regs->csr & (1 << 31));
+void rect_to(int x, int y)
+{
+    while (gfx_regs->csr & (1 << 31));
+    gfx_regs->p1    = ((uint32_t)(uint16_t)y << 16) | (uint16_t)x;
+    gfx_regs->color = fg_color;
+    gfx_regs->csr   = 2;
+    while (gfx_regs->csr & (1 << 31));
+}
+
+void set_color(uint16_t color)
+{
+    fg_color = color;
 }

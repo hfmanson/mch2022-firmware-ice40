@@ -24,13 +24,15 @@ module psram_wb #(
 	reg        busy;
 	reg [31:0] rdata_latched;
 	reg [2:0]  l_state;
+	reg [1:0]  op_mode; // 1=LINE, 2=RECT, 3=SPRITE (voorbereid)
 	reg signed [11:0] x0, y0, x1, y1, dx, dy, err;
+	reg signed [11:0] x_start;
 	reg        sx, sy;
 	reg [15:0] l_color;
+	reg [31:0] src_addr;
 	reg [31:0] rmw_word;
-	wire is_reg      = (wb_addr[ADDR_WIDTH-1:2] == {(ADDR_WIDTH-2){1'b1}});
+	wire is_reg      = (wb_addr[ADDR_WIDTH-1:3] == {(ADDR_WIDTH-3){1'b1}});
 	wire line_active = (l_state != 3'd0);
-	// Pixel-index berekening voor 320x240 (landschap) of 240x320 (portret)
 	wire [16:0] pix_idx = (PORTRAIT != 0)
 	? ((y0[8:0] * 17'd240) + {8'd0, x0[8:0]})
 	: ((y0[8:0] * 17'd320) + {8'd0, x0[8:0]});
@@ -45,11 +47,13 @@ module psram_wb #(
 	always @(posedge clk) begin
 		if (rst) begin
 			busy <= 1'b0; mi_valid <= 1'b0; wb_ack <= 1'b0;
-			rdata_latched <= 32'd0; l_state <= 3'd0;
+			rdata_latched <= 32'd0; l_state <= 3'd0; op_mode <= 2'd0;
+			src_addr <= 32'd0;
 		end else begin
 			wb_ack <= 1'b0;
 			case (l_state)
-				3'd1: begin // INIT BRESENHAM
+				3'd1: begin // INIT LINE OF RECT
+					x_start <= x0;
 					dx <= (x1 >= x0) ? (x1 - x0) : (x0 - x1);
 					dy <= (y1 >= y0) ? (y0 - y1) : (y1 - y0);
 					sx <= (x0 < x1);
@@ -75,15 +79,34 @@ module psram_wb #(
 						l_state <= 3'd4;
 					end
 				end
-				3'd4: begin // STEP BRESENHAM
-					if (x0 == x1 && y0 == y1) begin
-						l_state <= 3'd0;
+				3'd4: begin // STEP LINE OF RECT
+					if (op_mode == 2'd2) begin
+						// RECTANGLE MODE (van (x_start, y0) t/m (x1, y1))
+						if (x0 == x1) begin
+							if (y0 == y1) begin
+								l_state <= 3'd0;
+							end else begin
+								x0 <= x_start;
+								y0 <= y0 + 12'sd1;
+								mi_valid <= 1'b1; busy <= 1'b1;
+								l_state  <= 3'd2;
+							end
+						end else begin
+							x0 <= x0 + 12'sd1;
+							mi_valid <= 1'b1; busy <= 1'b1;
+							l_state  <= 3'd2;
+						end
 					end else begin
-						err <= err + ((e2 >= dy) ? dy : 12'sd0) + ((e2 <= dx) ? dx : 12'sd0);
-						if (e2 >= dy) x0 <= sx ? (x0 + 12'sd1) : (x0 - 12'sd1);
-						if (e2 <= dx) y0 <= sy ? (y0 + 12'sd1) : (y0 - 12'sd1);
-						mi_valid <= 1'b1; busy <= 1'b1;
-						l_state  <= 3'd2;
+						// LINE MODE (Bresenham)
+						if (x0 == x1 && y0 == y1) begin
+							l_state <= 3'd0;
+						end else begin
+							err <= err + ((e2 >= dy) ? dy : 12'sd0) + ((e2 <= dx) ? dx : 12'sd0);
+							if (e2 >= dy) x0 <= sx ? (x0 + 12'sd1) : (x0 - 12'sd1);
+							if (e2 <= dx) y0 <= sy ? (y0 + 12'sd1) : (y0 - 12'sd1);
+							mi_valid <= 1'b1; busy <= 1'b1;
+							l_state  <= 3'd2;
+						end
 					end
 				end
 				default: ;
@@ -92,11 +115,16 @@ module psram_wb #(
 				if (!line_active) begin busy <= 1'b0; mi_valid <= 1'b0; end
 			end else if (is_reg && !wb_ack) begin
 				if (wb_we) begin
-					case (wb_addr[1:0])
-						2'd0: if (wb_wdata && !line_active) l_state <= 3'd1;
-						2'd1: begin x0 <= {1'b0, wb_wdata[10:0]}; y0 <= {1'b0, wb_wdata[26:16]}; end
-						2'd2: begin x1 <= {1'b0, wb_wdata[10:0]}; y1 <= {1'b0, wb_wdata[26:16]}; end
-						2'd3: l_color <= wb_wdata[15:0];
+					case (wb_addr[2:0])
+						3'd3: src_addr <= wb_wdata; // 0x3FFEC: bronadres voor sprites
+						3'd4: if (wb_wdata[1:0] != 2'd0 && !line_active) begin // 0x3FFF0: CSR
+							op_mode <= wb_wdata[1:0];
+							l_state <= 3'd1;
+						end
+						3'd5: begin x0 <= {1'b0, wb_wdata[10:0]}; y0 <= {1'b0, wb_wdata[26:16]}; end // 0x3FFF4: p0
+						3'd6: begin x1 <= {1'b0, wb_wdata[10:0]}; y1 <= {1'b0, wb_wdata[26:16]}; end // 0x3FFF8: p1
+						3'd7: l_color <= wb_wdata[15:0]; // 0x3FFFC: color
+						default: ;
 					endcase
 				end
 				rdata_latched <= {line_active, 31'd0};
