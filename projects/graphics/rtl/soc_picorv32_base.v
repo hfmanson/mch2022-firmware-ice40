@@ -74,7 +74,7 @@ module soc_picorv32_base #(
 		.ENABLE_COUNTERS(0),
 		.ENABLE_MUL(1),
 		.ENABLE_FAST_MUL(0),
-		.ENABLE_DIV(1),
+		.ENABLE_DIV(0),
 		.ENABLE_IRQ(0),
 		.ENABLE_IRQ_QREGS(0),
 		.CATCH_MISALIGN(0),

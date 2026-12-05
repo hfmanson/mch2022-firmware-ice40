@@ -229,17 +229,32 @@ void main()
 			break;
 		case 'r':
 			printf("read psram: %08x\n", fb32[0]);
+			for (int i = 0; i < 320*240/2; i++) {
+				printf("%08x", fb32[i]);
+			}
 			break;
 		case 'p':
-			printf("psram_set_pixel\n");
+			puts("psram_set_pixel\n");
 			for (int i = 0; i < 320*240/2; i++)
-				fb32[i] = 0x001F001F;
-			for (int i = 30; i < 200/2; i++)
-				fb32[i + 480] = 0xf800f800;
+				fb32[i] = 0xFFFFFFFF;
+			for (int j = 0; j < 50; j++) {
+				for (int i = 30; i < 200/2; i++) {
+					fb32[i + 480 + j * 120] = 0xf800f800;
+				}
+			}
 			psram_set_pixel(30, 60, 0xFFFF);
-			move_to(0, 0);
-			draw_to(239, 319);
-			//plot_line(40, 60, 100, 150);
+			//move_to(0, 0);
+			//draw_to(239, 319);
+			draw_line(0, 0, 239, 319, 0xf800);
+			for (int x = 100; x < 140; x++)
+			{
+				draw_line(40, x, 200, x, 0xf800);
+			}
+			break;
+		case 'q':
+			puts("lcd_set_pixel\n");
+			lcd_fill(LCD_PATTERN_WHITE);
+			lcd_setpixel(130, 200, 0xf800);
 			break;
 		case '1':
 			plasma = !plasma;
