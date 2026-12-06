@@ -21,14 +21,19 @@ create sintab
     -95 , -92 , -90 , -88 , -86 , -83 , -81 , -79 , -76 , -74 , -71 ,
     -68 , -66 , -63 , -60 , -57 , -55 , -52 , -49 , -46 , -43 , -40 ,
     -37 , -34 , -31 , -28 , -25 , -22 , -19 , -16 , -12 , -9 , -6 , -3 ,
-	
-0 variable t	
+
+0 variable t
 : color-index ( j i -- color-index )
   t @ + $ff and 2* sintab + @ 256 + swap 128 + t @ $ff and 2* sintab + @ + $ff and 2* sintab + @ + 2/
 ;
 
 : color ( color-index factor -- color )
   * t @ + $ff and 2* sintab + @ 128 +
+;
+
+: vsync ( -- )
+  begin $0890 io@ 8 and until
+  begin $0890 io@ 8 and 0= until
 ;
 
 : my-draw-rect ( color x y )
@@ -43,6 +48,23 @@ create sintab
   draw-rect
 ;
 
+: blit-plasma ( -- )
+  0
+  40 0 do
+    30 0 do
+      dup sram@ j i my-draw-rect 1+ 2 us
+    loop
+  loop drop
+;
+
+: draw-rect-spram ( color x y )
+  swap
+  30 *
+  +
+  sram!
+;
+
+
 : draw-part ( j i -- )
   over over
   color-index
@@ -52,27 +74,27 @@ create sintab
   r@ 7 color
   2 rshift 5 lshift
   r> 2 color
-  $1f and
+  3 rshift
   or or
   -rot
-  my-draw-rect
+  draw-rect-spram
 ;
 
 : plasma
   30 0 do
     40 0 do
     i     j draw-part
-	i 1 + j draw-part
-	i 2 + j draw-part
-	i 3 + j draw-part
+    i 1 + j draw-part
+    i 2 + j draw-part
+    i 3 + j draw-part
     4 +loop
   loop
+  blit-plasma
 ;
 
 : plasma1
   begin
-	begin $0890 io@ 4 and until
     plasma
     t @ 1 + t !
-  esc? until
+  key? until
 ;
