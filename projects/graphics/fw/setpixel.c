@@ -4,6 +4,7 @@
 #include "config.h"
 
 volatile uint32_t *fb32 = (volatile uint32_t *)PSRAM_BASE;
+static uint16_t fg_color = 0xFFFF;
 
 void lcd_cls(void)
 {
@@ -25,6 +26,20 @@ void psram_set_pixel(int x, int y, uint16_t color)
     fb32[word_idx] = word;
 }
 
+void set_pixel(int x, int y)
+{
+    uint32_t pix_idx = (uint32_t)(y * 240 + x);
+    uint32_t word_idx = pix_idx >> 1;
+    uint32_t word = fb32[word_idx];
+
+    if (pix_idx & 1)
+        word = (word & 0xFFFF0000) | fg_color;           // Lage 16 bits (oneven pixel)
+    else
+        word = (word & 0x0000FFFF) | ((uint32_t)fg_color << 16); // Hoge 16 bits (even pixel)
+
+    fb32[word_idx] = word;
+}
+
 struct wb_gfx_accel {
     uint32_t src_addr; // 0x3FFEC: PSRAM word address for sprites
     uint32_t csr;      // 0x3FFF0: Bit 31=busy, Write 1=line, 2=rect, 3=sprite
@@ -34,7 +49,6 @@ struct wb_gfx_accel {
 } __attribute__((packed, aligned(4)));
 
 static volatile struct wb_gfx_accel * const gfx_regs = (void *)(PSRAM_BASE + 0x3FFEC);
-static uint16_t fg_color = 0xFFFF;
 
 void draw_line(int x0, int y0, int x1, int y1, uint16_t color)
 {

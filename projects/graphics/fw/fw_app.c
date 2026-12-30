@@ -66,7 +66,8 @@ h_cmd_lcd_set_pixel(uint32_t param)
 {
 	int y = param >> 16;
 	int x = param & 0xFFFF;
-	lcd_setpixel(x, y, 0xFFFF);
+	//lcd_setpixel(x, y, 0xFFFF);
+	set_pixel(y, x);
 }
 
 static void

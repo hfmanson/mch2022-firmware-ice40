@@ -18,3 +18,5 @@ void draw_to(int x, int y);
 void fill_rect(int x, int y, int w, int h, uint16_t color);
 void rect_to(int x, int y);
 void set_color(uint16_t color);
+void set_pixel(int x, int y);
+
