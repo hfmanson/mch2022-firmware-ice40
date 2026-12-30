@@ -49,7 +49,6 @@ create sintab
 ;
 
 : blit-plasma ( -- )
-  0
   40 0 do
     30 0 do
       dup sram@ j i my-draw-rect 1+ 2 us
@@ -84,17 +83,14 @@ create sintab
   30 0 do
     40 0 do
     i     j draw-part
-    i 1 + j draw-part
-    i 2 + j draw-part
-    i 3 + j draw-part
-    4 +loop
+    loop
   loop
-  blit-plasma
 ;
 
 : plasma1
   begin
     plasma
-    t @ 1 + t !
+    0 blit-plasma
+    1 t +!
   key? until
 ;
