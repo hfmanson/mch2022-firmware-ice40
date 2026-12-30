@@ -7,6 +7,10 @@ PROJ_RTL_SRCS := $(addprefix rtl/, \
 	t65.v \
 	cpu6510.v \
 	c64_pla.v \
+	c64_mem.v \
+	cia6526.v \
+	vic6569.v \
+	sid_uart_streamer.v \
 	c64_soc.v \
 )
 
