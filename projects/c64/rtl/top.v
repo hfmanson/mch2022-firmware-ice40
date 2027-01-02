@@ -27,6 +27,15 @@ module top (
 	// RGB Leds
 	output wire [2:0] rgb,
 
+	// LCD
+	output wire [7:0] lcd_d,
+	output wire       lcd_rs,
+	output wire       lcd_wr_n,
+	output wire       lcd_cs_n,
+	output wire       lcd_rst_n,
+	input  wire       lcd_fmark,
+	input  wire       lcd_mode,
+
 	// Clock
 	input  wire       clk_in
 );
@@ -56,7 +65,7 @@ module top (
 	// UART sender
 	wire   [7:0] uart_data;
 	wire         uart_valid;
-	wire        uart_ack;
+	wire         uart_ack;
 
 	// Clock / Reset
 	wire        clk;
@@ -259,7 +268,14 @@ module top (
 		.wb_ack     (wb_ack[1]),
 		.uart_data  (uart_data),
 		.uart_valid (uart_valid),
-		.uart_ack   (uart_ack)
+		.uart_ack   (uart_ack),
+		.btn_rpt_state (btn_rpt_state),
+		.lcd_d      (lcd_d),
+		.lcd_rs     (lcd_rs),
+		.lcd_wr_n   (lcd_wr_n),
+		.lcd_cs_n   (lcd_cs_n),
+		.lcd_rst_n  (lcd_rst_n),
+		.lcd_fmark  (lcd_fmark)
 	);
 	
 	// Core

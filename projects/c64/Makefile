@@ -11,6 +11,7 @@ PROJ_RTL_SRCS := $(addprefix rtl/, \
 	cia6526.v \
 	vic6569.v \
 	sid_uart_streamer.v \
+	c64_lcd.v \
 	c64_soc.v \
 )
 

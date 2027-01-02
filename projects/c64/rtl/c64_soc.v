@@ -13,7 +13,16 @@ module c64_soc (
 
     output wire [7:0]  uart_data,
     output wire        uart_valid,
-    input  wire        uart_ack
+    input  wire        uart_ack,
+    input  wire [15:0]  btn_rpt_state,
+
+    // MCH2022 parallel LCD pins
+    output wire [7:0]  lcd_d,
+    output wire        lcd_rs,
+    output wire        lcd_wr_n,
+    output wire        lcd_cs_n,
+    output wire        lcd_rst_n,
+    input  wire        lcd_fmark
 );
 
     // ---- 1.000 MHz System Timing & Reset ----
@@ -35,19 +44,6 @@ module c64_soc (
 
     // ---- 2. CPU Execution Telemetry ----
     wire [15:0] cpu_ab;
-    reg  [15:0] step_cnt;
-    reg  [15:0] last_nonzero_ab;
-
-    always @(posedge clk) begin
-        if (c64_rst) begin
-            step_cnt        <= 16'd0;
-            last_nonzero_ab <= 16'd0;
-        end else if (cpu_ce) begin
-            step_cnt <= step_cnt + 16'd1;
-            if (cpu_ab != 16'd0)
-                last_nonzero_ab <= cpu_ab;
-        end
-    end
 
     // ---- 3. MOS 6510 CPU ----
     wire [7:0] cpu_do;
@@ -70,7 +66,7 @@ module c64_soc (
         .res_n     (~c64_rst),
         .rdy       (1'b1),
         .irq_n     (~c64_irq),
-        .nmi_n     (1'b1),
+        .nmi_n     (~cia2_nmi),
         .aec       (1'b1),
         .a         (cpu_ab),
         .rw        (cpu_rw_n),
@@ -82,7 +78,7 @@ module c64_soc (
         .cap_d     (cpu_di),
         .cap_p     (p_pins),
         .cap_irq_n (~c64_irq),
-        .cap_nmi_n (1'b1),
+        .cap_nmi_n (~cia2_nmi),
         .p3_live   (1'b0),
         .spi_cs_n  (),
         .wb_boot   (),
@@ -133,9 +129,17 @@ module c64_soc (
         .wb_rdata_half (wb_mem_half)
     );
 
-    // ---- 6. CIA 1 ($DC00-$DCFF) ----
+	// ---- 6. CIA 1 ($DC00-$DCFF -> IRQ) & CIA 2 ($DD00-$DDFF -> NMI) ----
     wire       cs_cia1 = cs_io && (cpu_ab[11:8] == 4'hC);
     wire [7:0] cia1_rdata;
+	// C64 Joystick
+	wire      joy_up    = btn_rpt_state[1];
+	wire      joy_down  = btn_rpt_state[0];
+	wire      joy_left  = btn_rpt_state[2];
+	wire      joy_right = btn_rpt_state[3];
+	wire      joy_fire  = btn_rpt_state[9] | btn_rpt_state[8]; // BTN_A or BTN_START
+	wire [7:0] joy_pins = ~{3'b000, joy_fire, joy_right, joy_left, joy_down, joy_up};
+
 
     cia6526 cia1 (
         .clk    (clk),
@@ -146,26 +150,109 @@ module c64_soc (
         .addr   (cpu_ab[3:0]),
         .din    (cpu_do),
         .dout   (cia1_rdata),
-        .irq    (cia1_irq)
+        .irq    (cia1_irq),
+        .pra_out (),
+        .prb_out (),
+        .pra_in  (joy_pins),
+        .prb_in  (joy_pins)
+    );
+
+    wire       cs_cia2 = cs_io && (cpu_ab[11:8] == 4'hD);
+    wire [7:0] cia2_rdata;
+    wire       cia2_nmi;
+    wire [7:0] cia2_pra;
+    cia6526 cia2 (
+        .clk     (clk),
+        .rst     (c64_rst),
+        .cpu_ce  (cpu_ce),
+        .cs      (cs_cia2),
+        .we      (cpu_we),
+        .addr    (cpu_ab[3:0]),
+        .din     (cpu_do),
+        .dout    (cia2_rdata),
+        .irq     (cia2_nmi),
+        .pra_out (cia2_pra),
+        .prb_out (),
+        .pra_in  (8'hFF),
+        .prb_in  (8'hFF)
     );
 
     // ---- 7. VIC-II ($D000-$D0FF) ----
     wire       cs_vic = cs_io && (cpu_ab[11:8] == 4'h0);
     wire [7:0] vic_rdata;
+    wire [3:0] border_col, bg0_col, bg1_col, bg2_col, bg3_col;
+    wire [7:0] d018;
+    wire       bmm, ecm, mcm;
 
     vic6569 vic (
-        .clk    (clk),
-        .rst    (c64_rst),
-        .cpu_ce (cpu_ce),
-        .cs     (cs_vic),
-        .we     (cpu_we),
-        .addr   (cpu_ab[5:0]),
-        .din    (cpu_do),
-        .dout   (vic_rdata),
-        .irq    (vic_irq)
+        .clk        (clk),
+        .rst        (c64_rst),
+        .cpu_ce     (cpu_ce),
+        .cs         (cs_vic),
+        .we         (cpu_we),
+        .addr       (cpu_ab[5:0]),
+        .din        (cpu_do),
+        .dout       (vic_rdata),
+        .irq        (vic_irq),
+        .border_col (border_col),
+        .bg0_col    (bg0_col),
+        .bg1_col    (bg1_col),
+        .bg2_col    (bg2_col),
+        .bg3_col    (bg3_col),
+        .d018       (d018),
+        .bmm        (bmm),
+        .ecm        (ecm),
+        .mcm        (mcm)
     );
 
-    // ---- 8. SID ($D400-$D418) UART Streamer ----
+    // ---- 8. ILI9341 320x240 LCD Display Controller ----
+    wire scr_we = (slot == 5'd10) && cpu_we && cs_ram &&
+                  (cpu_ab >= 16'h0400) && (cpu_ab <= 16'h07E7);
+    wire       cs_color = cs_io && (cpu_ab >= 16'hD800) && (cpu_ab <= 16'hDBE7);
+    wire       col_we   = (slot == 5'd10) && cpu_we && cs_color;
+    wire [3:0] col_rdata;
+
+    // Snoop Wishbone writes to Char ROM ($34000-$34FFF -> wb_addr[14:11] == 4'b1100)
+    wire        chr_we    = use_wb && wb_we && (wb_addr[14:10] == 5'b10100) &&
+                            ((wb_state == 2'd1) || (wb_state == 2'd2));
+    wire [11:0] chr_waddr = {wb_addr[9:0], wb_half};
+    wire [15:0] chr_wdata = wb_half ? wb_wdata[31:16] : wb_wdata[15:0];
+    wire cpu_we_ram = (slot == 5'd10) && cpu_we && cs_ram;
+
+    c64_lcd lcd_I (
+        .clk         (clk),
+        .rst         (rst),
+        .cpu_ab      (cpu_ab),
+        .cpu_do      (cpu_do),
+        .cpu_we_ram  (cpu_we_ram),
+        .col_we      (col_we),
+        .chr_we      (chr_we),
+        .chr_waddr   (chr_waddr),
+        .chr_wdata   (chr_wdata),
+        .border_col  (border_col),
+        .bg0_col    (bg0_col),
+        .bg1_col    (bg1_col),
+        .bg2_col    (bg2_col),
+        .bg3_col    (bg3_col),
+        .d018       (d018),
+        .bmm        (bmm),
+        .ecm        (ecm),
+        .mcm        (mcm),
+        .cia2_bank_n (cia2_pra[1:0]),
+        .col_rdata   (col_rdata),
+        .wb_ram_we   (wb_ram_we),
+        .wb_half     (wb_half),
+        .wb_addr     (wb_addr),
+        .wb_wdata    (wb_wdata),
+        .lcd_d       (lcd_d),
+        .lcd_rs      (lcd_rs),
+        .lcd_wr_n    (lcd_wr_n),
+        .lcd_cs_n    (lcd_cs_n),
+        .lcd_rst_n   (lcd_rst_n),
+        .lcd_fmark   (lcd_fmark)
+    );
+
+    // ---- 9. SID ($D400-$D418) UART Streamer ----
     wire sid_we_strobe = (slot == 5'd10) && cpu_we && cs_io && (cpu_ab[11:8] == 4'h4);
 
     sid_uart_streamer sid_I (
@@ -179,17 +266,19 @@ module c64_soc (
         .uart_ack   (uart_ack)
     );
 
-    // ---- 9. CPU Data Bus Read Mux ----
+    // ---- 10. CPU Data Bus Read Mux ----
     always @(posedge clk) begin
         if (slot == 5'd13) begin
-            if (cs_vic)       cpu_di <= vic_rdata;
-            else if (cs_cia1) cpu_di <= cia1_rdata;
-            else if (cs_io)   cpu_di <= 8'h00;
-            else              cpu_di <= mem_rdata;
+            if (cs_vic)        cpu_di <= vic_rdata;
+            else if (cs_cia1)  cpu_di <= cia1_rdata;
+			else if (cs_cia2)  cpu_di <= cia2_rdata;
+			else if (cs_color) cpu_di <= {4'hF, col_rdata};
+            else if (cs_io)    cpu_di <= 8'h00;
+            else               cpu_di <= mem_rdata;
         end
     end
 
-    // ---- 10. Wishbone Host Interface ----
+    // ---- 11. Wishbone Host Interface ----
     always @(posedge clk) begin
         if (rst) begin
             wb_ack        <= 1'b0;
@@ -200,7 +289,7 @@ module c64_soc (
             if (wb_cyc && !wb_ack) begin
                 if (!wb_addr[15]) begin
                     if (wb_we) c64_reset_reg <= wb_wdata[0];
-                    wb_rdata <= {last_nonzero_ab, step_cnt};
+                    wb_rdata <= 31'd0;
                     wb_ack   <= 1'b1;
                 end else begin
                     case (wb_state)
